@@ -15,6 +15,7 @@ export const SERVER_STRINGS = {
   ROUTE_CHAT: '/api/chat',
   ROUTE_TRANSLATE: '/translate',
   ROUTE_GENERATE_TITLE: '/title/generate',
+  ROUTE_VOICE_TRANSCRIBE: '/voice/transcribe',
   ROUTE_SESSION: '/api/chat/session',
   ROUTE_SUB_SESSION: '/session/:id',
   ROUTE_SUB_SESSION_TITLE: '/session/:id/title',
@@ -69,6 +70,7 @@ export const SERVER_STRINGS = {
   GATEWAY_OPTION_KEY: 'gateway',
   REASONING_OPTION_KEY: 'reasoning',
   REASONING_EFFORT_LOW: 'low',
+  REASONING_EFFORT_MEDIUM: 'medium',
   REASONING_EFFORT_NONE: 'none',
   DEFAULT_CHAT_TITLE_FALLBACK: 'New Conversation',
   TRANSLATION_USER_PROMPT_PREFIX: 'Translate diagnosis to ',
@@ -76,8 +78,13 @@ export const SERVER_STRINGS = {
   // Media MIME Types & Encodings
   MEDIA_TYPE_VIDEO_MP4: 'video/mp4',
   MEDIA_TYPE_IMAGE_JPEG: 'image/jpeg',
-  BASE64_DATA_URL_PREFIX_REGEX: /^data:[^;]+;base64,/,
+  BASE64_DATA_URL_PREFIX_REGEX: /^data:[^,]*;base64,/,
   BASE64_ENCODING: 'base64' as BufferEncoding,
+  ASCII_ENCODING: 'ascii' as BufferEncoding,
+  WAV_RIFF_CHUNK_ID: 'RIFF',
+  WAV_WAVE_FORMAT: 'WAVE',
+  WAV_FMT_SUBCHUNK_ID: 'fmt ',
+  WAV_DATA_SUBCHUNK_ID: 'data',
 
   // Defaults & Server Configuration
   DEFAULT_SPECIMEN_NAME: 'crop_specimen.jpg',
@@ -109,6 +116,11 @@ export const SERVER_STRINGS = {
   ERR_AI_GENERATION_FAILED: 'Failed to generate diagnostic response from vision-language model.',
   ERR_UNHANDLED_PIPELINE: 'Unhandled server error in request pipeline',
   ERR_GET_USER_FAILED: 'Failed to get user ',
+  ERR_MISSING_AUDIO: 'A valid audio recording payload is required for transcription.',
+  ERR_EMPTY_TRANSCRIPT: 'No speech could be detected in the audio recording.',
+  ERR_AUDIO_TOO_LARGE: 'Audio recording exceeds the maximum permitted size.',
+  ERR_AUDIO_TOO_LONG: 'Audio recording exceeds the maximum permitted duration of 2 minutes.',
+  ERR_TRANSCRIPTION_FAILED: 'Failed to transcribe voice input.',
 
   // Log Prefixes (strictly text-only, no emojis)
   LOG_PREFIX_INFO: '[INFO]',

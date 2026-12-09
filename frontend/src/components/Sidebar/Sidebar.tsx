@@ -34,7 +34,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onDeleteConversation,
   onRenameConversation,
 }) => {
-  const [searchQuery, setSearchQuery] = useState('');
+  const [searchQuery, setSearchQuery] = useState<string>(UI_STRINGS.EMPTY_STRING);
 
   // Filter conversations based on search
   const filteredConversations = conversations.filter(

@@ -34,6 +34,7 @@ const chatRequestSchema = z.object({
   modelId: z.enum(ALLOWED_MODEL_IDS, {
     errorMap: () => ({ message: SERVER_STRINGS.ERR_INVALID_MODEL_ID }),
   }).optional(),
+  isVoiceInput: z.boolean().optional(),
 });
 
 const translationRequestSchema = z.object({
@@ -44,40 +45,43 @@ const translationRequestSchema = z.object({
   targetLanguageCode: z.string().optional(),
 });
 
+const voiceTranscribeRequestSchema = z.object({
+  audioData: z.string().min(1, SERVER_STRINGS.ERR_MISSING_AUDIO),
+  mimeType: z.string().optional(),
+});
+
+/**
+ * Creates a request body validation middleware for a Zod schema.
+ */
+function createRequestValidator<T extends z.ZodTypeAny>(schema: T) {
+  return (req: Request, res: Response, next: NextFunction): void => {
+    const result = schema.safeParse(req.body);
+
+    if (!result.success) {
+      const errorDetails = result.error.errors.map((e) => `${e.path.join('.')}: ${e.message}`).join(', ');
+      res.status(400).json({
+        error: SERVER_STRINGS.ERR_INVALID_PAYLOAD,
+        details: errorDetails,
+      });
+      return;
+    }
+
+    req.body = result.data;
+    next();
+  };
+}
+
 /**
  * Validates incoming chat/diagnostic requests against schema.
  */
-export function validateChatRequest(req: Request, res: Response, next: NextFunction): void {
-  const result = chatRequestSchema.safeParse(req.body);
-
-  if (!result.success) {
-    const errorDetails = result.error.errors.map((e) => `${e.path.join('.')}: ${e.message}`).join(', ');
-    res.status(400).json({
-      error: SERVER_STRINGS.ERR_INVALID_PAYLOAD,
-      details: errorDetails,
-    });
-    return;
-  }
-
-  req.body = result.data;
-  next();
-}
+export const validateChatRequest = createRequestValidator(chatRequestSchema);
 
 /**
  * Validates incoming translation requests against schema.
  */
-export function validateTranslationRequest(req: Request, res: Response, next: NextFunction): void {
-  const result = translationRequestSchema.safeParse(req.body);
+export const validateTranslationRequest = createRequestValidator(translationRequestSchema);
 
-  if (!result.success) {
-    const errorDetails = result.error.errors.map((e) => `${e.path.join('.')}: ${e.message}`).join(', ');
-    res.status(400).json({
-      error: SERVER_STRINGS.ERR_INVALID_PAYLOAD,
-      details: errorDetails,
-    });
-    return;
-  }
-
-  req.body = result.data;
-  next();
-}
+/**
+ * Validates incoming voice transcription and enhancement requests against schema.
+ */
+export const validateVoiceTranscribeRequest = createRequestValidator(voiceTranscribeRequestSchema);

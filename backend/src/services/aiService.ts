@@ -1,8 +1,9 @@
-import { generateText, streamText } from 'ai';
+import { generateText, streamText, transcribe } from 'ai';
 import { VISTARA_PATHOLOGY_SYSTEM_PROMPT, buildPathologyUserPrompt } from '../prompts/leafAnalysis.prompt.js';
 import { VISTARA_VIDEO_PATHOLOGY_SYSTEM_PROMPT, buildVideoPathologyUserPrompt } from '../prompts/videoAnalysis.prompt.js';
 import { VISTARA_TRANSLATION_SYSTEM_PROMPT, buildTranslationUserPrompt } from '../prompts/translation.prompt.js';
 import { TITLE_GENERATION_SYSTEM_PROMPT, buildTitleUserPrompt } from '../prompts/titleGeneration.prompt.js';
+import { VISTARA_QUERY_ENHANCER_SYSTEM_PROMPT, buildQueryEnhancerUserPrompt } from '../prompts/queryEnhancer.prompt.js';
 import { contextService } from './contextService.js';
 import { MODEL_CONFIG } from '../constants/modelConfig.js';
 import { SERVER_STRINGS } from '../constants/serverStrings.js';
@@ -12,6 +13,7 @@ import { logger } from '../utils/logger.js';
 export interface PathologyStreamRequest {
   sessionId: string;
   currentPrompt: string;
+  originalPrompt?: string;
   responseLanguage?: string;
   image?: ImageAttachmentPayload;
   video?: VideoAttachmentPayload;
@@ -33,6 +35,7 @@ export interface TranslationStreamRequest {
 export async function streamPathologyDiagnosis({
   sessionId,
   currentPrompt,
+  originalPrompt,
   responseLanguage,
   image,
   video,
@@ -63,8 +66,8 @@ export async function streamPathologyDiagnosis({
     ? buildVideoPathologyUserPrompt(currentPrompt, storedPrompts, lastModelResponse, true, responseLanguage)
     : buildPathologyUserPrompt(currentPrompt, storedPrompts, lastModelResponse, hasImage, responseLanguage);
 
-  // Store the current prompt into the session's prompt array
-  contextService.recordUserPrompt(sessionId, currentPrompt, hasImage || hasVideo);
+  // Store the visible user prompt into the session's prompt array
+  contextService.recordUserPrompt(sessionId, originalPrompt ?? currentPrompt, hasImage || hasVideo);
 
   // Build multimodal content parts
   type UserContentPart =
@@ -212,4 +215,97 @@ export async function generateConversationTitle({
     .trim();
 
   return sanitized || SERVER_STRINGS.DEFAULT_CHAT_TITLE_FALLBACK;
+}
+
+export interface TranscribeVoiceOptions {
+  audioBuffer: Buffer;
+  abortSignal?: AbortSignal;
+}
+
+export interface TranscribeVoiceResult {
+  text: string;
+  language?: string;
+  durationInSeconds?: number;
+}
+
+/**
+ * Transcribes spoken audio using the configured speech-to-text model.
+ */
+export async function transcribeVoiceAudio({
+  audioBuffer,
+  abortSignal,
+}: TranscribeVoiceOptions): Promise<TranscribeVoiceResult> {
+  const targetModel = MODEL_CONFIG.STT_MODEL_ID;
+
+  logger.info('Transcribing voice audio input', {
+    targetModel,
+    audioBytes: audioBuffer.byteLength,
+  });
+
+  const result = await transcribe({
+    model: targetModel,
+    audio: audioBuffer,
+    abortSignal,
+  });
+
+  return {
+    text: result.text.trim(),
+    language: result.language,
+    durationInSeconds: result.durationInSeconds,
+  };
+}
+
+export interface EnhanceQueryOptions {
+  rawTranscript: string;
+  responseLanguage?: string;
+  abortSignal?: AbortSignal;
+}
+
+/**
+ * Enhances a raw speech transcript into a clean, well-structured query using medium reasoning effort.
+ * Falls back to the raw transcript if enhancement produces an empty result or fails.
+ */
+export async function enhanceTranscribedQuery({
+  rawTranscript,
+  responseLanguage,
+  abortSignal,
+}: EnhanceQueryOptions): Promise<string> {
+  const trimmed = rawTranscript.trim();
+  if (!trimmed) {
+    return SERVER_STRINGS.EMPTY_STRING;
+  }
+
+  const targetModel = MODEL_CONFIG.QUERY_ENHANCER_MODEL_ID;
+  const userPrompt = buildQueryEnhancerUserPrompt(trimmed, responseLanguage);
+
+  logger.info('Enhancing transcribed voice query', {
+    targetModel,
+    reasoning: MODEL_CONFIG.QUERY_ENHANCEMENT_REASONING_EFFORT,
+    transcriptLength: trimmed.length,
+  });
+
+  try {
+    const { text } = await generateText({
+      model: targetModel,
+      system: VISTARA_QUERY_ENHANCER_SYSTEM_PROMPT,
+      messages: [
+        {
+          role: SERVER_STRINGS.ROLE_USER,
+          content: userPrompt,
+        },
+      ],
+      temperature: MODEL_CONFIG.QUERY_ENHANCER_TEMPERATURE,
+      maxOutputTokens: MODEL_CONFIG.QUERY_ENHANCER_MAX_TOKENS,
+      [SERVER_STRINGS.REASONING_OPTION_KEY]: MODEL_CONFIG.QUERY_ENHANCEMENT_REASONING_EFFORT,
+      abortSignal,
+    });
+
+    const sanitized = text.trim().slice(0, MODEL_CONFIG.MAX_PROMPT_LENGTH);
+    return sanitized || trimmed.slice(0, MODEL_CONFIG.MAX_PROMPT_LENGTH);
+  } catch (error: unknown) {
+    logger.warn('Voice query enhancement failed; falling back to raw transcript', {
+      error: error instanceof Error ? error.message : String(error),
+    });
+    return trimmed.slice(0, MODEL_CONFIG.MAX_PROMPT_LENGTH);
+  }
 }

@@ -73,3 +73,69 @@ export interface UserProfile {
 }
 
 export type SuggestionPrompt = string;
+
+export interface MediaAttachmentMeta {
+  name?: string;
+}
+
+export interface RawTurn {
+  turnId: string;
+  prompt: string;
+  completion?: string;
+  imageBase64?: string;
+  imageMeta?: MediaAttachmentMeta;
+  videoBase64?: string;
+  videoMeta?: MediaAttachmentMeta;
+  thinkingContent?: string;
+  diagnosticData?: DiagnosticData;
+  timestamp?: string;
+}
+
+export interface UserConversationSummary {
+  sessionId: string;
+  title: string;
+  cropType?: string;
+  updatedAt: string;
+  previewSnippet: string;
+  turnCount?: number;
+}
+
+export interface UserConversationsResponse {
+  conversations?: UserConversationSummary[];
+}
+
+export interface SessionHistoryResponse {
+  turns?: RawTurn[];
+}
+
+export interface InitialSessionState {
+  id: string;
+  meta: ConversationMeta;
+}
+
+export interface ProgressEventWithResponse {
+  responseText?: string;
+}
+
+export interface WebkitWindow extends Window {
+  webkitAudioContext?: typeof AudioContext;
+}
+
+export interface VoiceTranscribeParams {
+  audioDataUrl: string;
+  mimeType?: string;
+  signal?: AbortSignal;
+}
+
+export interface VoiceTranscribeResponse {
+  status: string;
+  transcript: string;
+  language?: string;
+  durationInSeconds?: number;
+}
+
+export interface BackendErrorPayload {
+  error?: string;
+  message?: string;
+  details?: string;
+}

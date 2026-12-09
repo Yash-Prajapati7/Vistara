@@ -3,10 +3,17 @@ import mongoose from 'mongoose';
 import { SERVER_STRINGS } from '../constants/serverStrings.js';
 import { MODEL_CONFIG } from '../constants/modelConfig.js';
 import { DB_CONSTANTS } from '../constants/dbConstants.js';
-import { validateChatRequest, validateTranslationRequest } from '../middleware/requestValidator.js';
+import { validateChatRequest, validateTranslationRequest, validateVoiceTranscribeRequest } from '../middleware/requestValidator.js';
 import { chatDiagnosticService } from '../services/chatDiagnosticService.js';
 import { chatHistoryService } from '../services/chatHistoryService.js';
 import { contextService } from '../services/contextService.js';
+import { voiceTranscriptionService } from '../services/voiceTranscriptionService.js';
+import {
+  ChatRequestBody,
+  GenerateTitleRequestBody,
+  TranslationRequestBody,
+  VoiceTranscribeRequestBody,
+} from '../types/api.js';
 import { logger } from '../utils/logger.js';
 
 export const chatRouter = Router();
@@ -21,7 +28,8 @@ chatRouter.post(
   SERVER_STRINGS.ROUTE_ROOT,
   validateChatRequest,
   async (req: Request, res: Response): Promise<void> => {
-    const { sessionId, userId, prompt, image, video, modelId, responseLanguage } = req.body;
+    const { sessionId, userId, prompt, image, video, modelId, responseLanguage, isVoiceInput } =
+      req.body as ChatRequestBody;
 
     await chatDiagnosticService.streamDiagnosis({
       res,
@@ -32,6 +40,7 @@ chatRouter.post(
       image,
       video,
       modelId,
+      isVoiceInput,
     });
   }
 );
@@ -45,7 +54,7 @@ chatRouter.post(
   SERVER_STRINGS.ROUTE_TRANSLATE,
   validateTranslationRequest,
   async (req: Request, res: Response): Promise<void> => {
-    const { sessionId, userId, content, targetLanguage } = req.body;
+    const { sessionId, userId, content, targetLanguage } = req.body as TranslationRequestBody;
 
     await chatDiagnosticService.streamTranslation({
       res,
@@ -66,7 +75,8 @@ chatRouter.post(
   SERVER_STRINGS.ROUTE_GENERATE_TITLE,
   async (req: Request, res: Response): Promise<void> => {
     try {
-      const { sessionId, prompt, hasImage, hasVideo, userId } = req.body;
+      const { sessionId, prompt, hasImage, hasVideo, userId } =
+        req.body as GenerateTitleRequestBody;
 
       if (!prompt && !hasImage && !hasVideo) {
         res.status(400).json({ error: SERVER_STRINGS.ERR_MISSING_PROMPT });
@@ -74,7 +84,7 @@ chatRouter.post(
       }
 
       const sanitizedPrompt =
-        typeof prompt === SERVER_STRINGS.TYPEOF_STRING
+        prompt && typeof prompt === SERVER_STRINGS.TYPEOF_STRING
           ? prompt.slice(0, MODEL_CONFIG.MAX_PROMPT_LENGTH)
           : SERVER_STRINGS.EMPTY_STRING;
 
@@ -98,6 +108,23 @@ chatRouter.post(
         title: SERVER_STRINGS.DEFAULT_CHAT_TITLE_FALLBACK,
       });
     }
+  }
+);
+
+/**
+ * POST /api/chat/voice/transcribe
+ * Transcribes user audio via speech-to-text and returns the transcribed text.
+ */
+chatRouter.post(
+  SERVER_STRINGS.ROUTE_VOICE_TRANSCRIBE,
+  validateVoiceTranscribeRequest,
+  async (req: Request, res: Response): Promise<void> => {
+    const { audioData } = req.body as VoiceTranscribeRequestBody;
+
+    await voiceTranscriptionService.processVoiceTranscription({
+      res,
+      audioData,
+    });
   }
 );
 

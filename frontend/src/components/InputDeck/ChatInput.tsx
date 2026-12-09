@@ -1,12 +1,22 @@
-import React, { useRef, useEffect, useState } from 'react';
-import { ArrowUp, Image as ImageIcon, Mic, Square } from 'lucide-react';
+import React, { useRef, useEffect, useState, useCallback } from 'react';
+import { AlertCircle, ArrowUp, Image as ImageIcon, Loader2, Mic, Square, X } from 'lucide-react';
+import axios from 'axios';
 import { ImageAttachment, VideoAttachment } from '../../types/chat';
 import { ImagePreview } from './ImagePreview';
 import { VideoPreview } from './VideoPreview';
+import { AudioWaveform } from './AudioWaveform';
 import { UI_STRINGS } from '../../constants/uiStrings';
+import { chatService } from '../../services/chatService';
+import { extractBackendErrorMessage } from '../../utils/apiError';
+import { convertAudioBlobToWav } from '../../utils/audioUtils';
 
 interface ChatInputProps {
-  onSendMessage: (text: string, image?: ImageAttachment, video?: VideoAttachment) => void;
+  onSendMessage: (
+    text: string,
+    image?: ImageAttachment,
+    video?: VideoAttachment,
+    isVoiceInput?: boolean
+  ) => void;
   disabled?: boolean;
   isStreaming?: boolean;
   onStopStreaming?: () => void;
@@ -18,34 +28,221 @@ export const ChatInput: React.FC<ChatInputProps> = ({
   isStreaming = false,
   onStopStreaming,
 }) => {
-  const [text, setText] = useState('');
+  const [text, setText] = useState<string>(UI_STRINGS.EMPTY_STRING);
+  const [isVoiceInput, setIsVoiceInput] = useState(false);
   const [stagedImage, setStagedImage] = useState<ImageAttachment | undefined>(undefined);
   const [stagedVideo, setStagedVideo] = useState<VideoAttachment | undefined>(undefined);
   const [isDragging, setIsDragging] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
+  const [activeAudioStream, setActiveAudioStream] = useState<MediaStream | null>(null);
+  const [recordingSeconds, setRecordingSeconds] = useState(0);
+  const [isProcessingVoice, setIsProcessingVoice] = useState(false);
+  const [voiceError, setVoiceError] = useState<string | null>(null);
   const [isMobile, setIsMobile] = useState(
-    () => typeof window !== 'undefined' && window.innerWidth < 640
+    () => typeof window !== UI_STRINGS.TYPEOF_UNDEFINED && window.innerWidth < UI_STRINGS.MOBILE_BREAKPOINT_PX
   );
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const recordingTimerRef = useRef<number | null>(null);
+  const voiceAbortRef = useRef<AbortController | null>(null);
+  const isVoiceCanceledRef = useRef<boolean>(false);
 
   useEffect(() => {
     const handleResize = () => {
-      setIsMobile(window.innerWidth < 640);
+      setIsMobile(window.innerWidth < UI_STRINGS.MOBILE_BREAKPOINT_PX);
     };
-    window.addEventListener('resize', handleResize);
-    return () => window.removeEventListener('resize', handleResize);
+    window.addEventListener(UI_STRINGS.EVENT_RESIZE, handleResize);
+    return () => window.removeEventListener(UI_STRINGS.EVENT_RESIZE, handleResize);
   }, []);
 
   // Auto-resize textarea height
   useEffect(() => {
     if (textareaRef.current) {
-      textareaRef.current.style.height = 'auto';
+      textareaRef.current.style.height = UI_STRINGS.STYLE_HEIGHT_AUTO;
       const scrollHeight = textareaRef.current.scrollHeight;
       textareaRef.current.style.height = `${Math.min(scrollHeight, 160)}px`;
     }
   }, [text]);
+
+  const cleanupRecordingResources = useCallback(() => {
+    if (recordingTimerRef.current !== null) {
+      window.clearInterval(recordingTimerRef.current);
+      recordingTimerRef.current = null;
+    }
+    if (mediaStreamRef.current) {
+      mediaStreamRef.current.getTracks().forEach((track) => track.stop());
+      mediaStreamRef.current = null;
+    }
+    setActiveAudioStream(null);
+    setIsRecording(false);
+    setRecordingSeconds(0);
+  }, []);
+
+  // Cleanup active voice recording or in-flight transcription request on unmount
+  useEffect(() => {
+    return () => {
+      isVoiceCanceledRef.current = true;
+      if (
+        mediaRecorderRef.current &&
+        mediaRecorderRef.current.state !== UI_STRINGS.MEDIA_RECORDER_STATE_INACTIVE
+      ) {
+        mediaRecorderRef.current.stop();
+      }
+      cleanupRecordingResources();
+      voiceAbortRef.current?.abort();
+    };
+  }, [cleanupRecordingResources]);
+
+  const stopRecording = useCallback((cancel: boolean = false) => {
+    isVoiceCanceledRef.current = cancel;
+    if (
+      mediaRecorderRef.current &&
+      mediaRecorderRef.current.state !== UI_STRINGS.MEDIA_RECORDER_STATE_INACTIVE
+    ) {
+      mediaRecorderRef.current.stop();
+    } else {
+      cleanupRecordingResources();
+    }
+  }, [cleanupRecordingResources]);
+
+  useEffect(() => {
+    if (isRecording && recordingSeconds >= UI_STRINGS.MAX_VOICE_DURATION_SECONDS) {
+      stopRecording(false);
+    }
+  }, [isRecording, recordingSeconds, stopRecording]);
+
+  const processRecordedAudio = useCallback(
+    async (audioBlob: Blob, mimeType: string) => {
+      if (audioBlob.size === 0) {
+        setVoiceError(UI_STRINGS.VOICE_ERR_EMPTY);
+        return;
+      }
+
+      setIsProcessingVoice(true);
+      setVoiceError(null);
+
+      try {
+        const wavBlob = await convertAudioBlobToWav(audioBlob);
+        const audioDataUrl = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(reader.result as string);
+          reader.onerror = () => reject(new Error(UI_STRINGS.VOICE_ERR_FAILED));
+          reader.readAsDataURL(wavBlob);
+        });
+
+        voiceAbortRef.current?.abort();
+        const controller = new AbortController();
+        voiceAbortRef.current = controller;
+
+        const result = await chatService.transcribeVoice({
+          audioDataUrl,
+          mimeType: wavBlob.type || mimeType,
+          signal: controller.signal,
+        });
+
+        const transcriptText = (result.transcript || UI_STRINGS.EMPTY_STRING).trim();
+        if (!transcriptText) {
+          setVoiceError(UI_STRINGS.VOICE_ERR_EMPTY);
+          return;
+        }
+
+        setText((prev) => {
+          const trimmedPrev = prev.trim();
+          const combined = trimmedPrev
+            ? `${trimmedPrev}${UI_STRINGS.SPACE_SEPARATOR}${transcriptText}`
+            : transcriptText;
+          return combined.slice(0, UI_STRINGS.MAX_PROMPT_LENGTH);
+        });
+        setIsVoiceInput(true);
+        textareaRef.current?.focus();
+      } catch (error: unknown) {
+        if (axios.isCancel(error)) {
+          return;
+        }
+        setVoiceError(extractBackendErrorMessage(error));
+      } finally {
+        voiceAbortRef.current = null;
+        setIsProcessingVoice(false);
+      }
+    },
+    []
+  );
+
+  const startRecording = async () => {
+    if (disabled || isProcessingVoice) {
+      return;
+    }
+
+    setVoiceError(null);
+
+    if (
+      typeof navigator === UI_STRINGS.TYPEOF_UNDEFINED ||
+      !navigator.mediaDevices?.getUserMedia ||
+      typeof MediaRecorder === UI_STRINGS.TYPEOF_UNDEFINED
+    ) {
+      setVoiceError(UI_STRINGS.VOICE_ERR_UNSUPPORTED);
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const selectedMimeType =
+        UI_STRINGS.VOICE_MIME_CANDIDATES.find((candidate) =>
+          MediaRecorder.isTypeSupported(candidate)
+        ) || UI_STRINGS.VOICE_FALLBACK_MIME;
+
+      const recorder = selectedMimeType
+        ? new MediaRecorder(stream, { mimeType: selectedMimeType })
+        : new MediaRecorder(stream);
+
+      mediaStreamRef.current = stream;
+      mediaRecorderRef.current = recorder;
+      audioChunksRef.current = [];
+      isVoiceCanceledRef.current = false;
+
+      recorder.ondataavailable = (event: BlobEvent) => {
+        if (event.data && event.data.size > 0) {
+          audioChunksRef.current.push(event.data);
+        }
+      };
+
+      recorder.onstop = () => {
+        const mimeType = recorder.mimeType || selectedMimeType;
+        const chunks = [...audioChunksRef.current];
+        audioChunksRef.current = [];
+        cleanupRecordingResources();
+
+        if (!isVoiceCanceledRef.current && chunks.length > 0) {
+          const audioBlob = new Blob(chunks, { type: mimeType });
+          void processRecordedAudio(audioBlob, mimeType);
+        }
+      };
+
+      recorder.start(250);
+      setActiveAudioStream(stream);
+      setIsRecording(true);
+      setRecordingSeconds(0);
+
+      recordingTimerRef.current = window.setInterval(() => {
+        setRecordingSeconds((prev) => prev + 1);
+      }, 1000);
+    } catch {
+      cleanupRecordingResources();
+      setVoiceError(UI_STRINGS.VOICE_ERR_PERMISSION);
+    }
+  };
+
+  const handleVoiceToggle = () => {
+    if (isRecording) {
+      stopRecording(false);
+    } else {
+      void startRecording();
+    }
+  };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -129,17 +326,22 @@ export const ChatInput: React.FC<ChatInputProps> = ({
 
   const handleSubmit = () => {
     if ((text.trim() || stagedImage || stagedVideo) && !disabled) {
-      onSendMessage(text.trim(), stagedImage, stagedVideo);
+      onSendMessage(text.trim(), stagedImage, stagedVideo, isVoiceInput);
       setText(UI_STRINGS.EMPTY_STRING);
+      setIsVoiceInput(false);
       setStagedImage(undefined);
       setStagedVideo(undefined);
       if (textareaRef.current) {
-        textareaRef.current.style.height = 'auto';
+        textareaRef.current.style.height = UI_STRINGS.STYLE_HEIGHT_AUTO;
       }
     }
   };
 
-  const canSubmit = (text.trim().length > 0 || !!stagedImage || !!stagedVideo) && !disabled;
+  const canSubmit =
+    (text.trim().length > 0 || !!stagedImage || !!stagedVideo) &&
+    !disabled &&
+    !isRecording &&
+    !isProcessingVoice;
 
   return (
     <div
@@ -183,6 +385,41 @@ export const ChatInput: React.FC<ChatInputProps> = ({
           />
         )}
 
+        {/* Live Audio Waveform Visualizer */}
+        <AudioWaveform
+          stream={activeAudioStream}
+          isRecording={isRecording}
+          elapsedSeconds={recordingSeconds}
+          onCancel={() => stopRecording(true)}
+        />
+
+        {/* Voice Transcription & Query Enhancement Status */}
+        {isProcessingVoice && (
+          <div className="mb-2.5 flex items-center gap-2 rounded-2xl border border-hairline dark:border-white/10 bg-canvas-soft dark:bg-surface-dark px-3.5 py-2 text-xs text-muted dark:text-muted-soft animate-fade-in">
+            <Loader2 size={14} className="animate-spin text-ink dark:text-on-dark flex-shrink-0" />
+            <span>{UI_STRINGS.VOICE_PROCESSING}</span>
+          </div>
+        )}
+
+        {/* Voice Input Error Banner */}
+        {voiceError && (
+          <div className="mb-2.5 flex items-center justify-between gap-2 rounded-2xl border border-semantic-error/25 bg-red-500/5 px-3.5 py-2 text-xs text-semantic-error animate-fade-in">
+            <div className="flex items-center gap-2 min-w-0">
+              <AlertCircle size={14} className="flex-shrink-0" />
+              <span className="truncate">{voiceError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setVoiceError(null)}
+              title={UI_STRINGS.VOICE_DISMISS_ERROR}
+              aria-label={UI_STRINGS.VOICE_DISMISS_ERROR}
+              className="p-0.5 rounded-full hover:bg-red-500/10 cursor-pointer flex-shrink-0"
+            >
+              <X size={13} />
+            </button>
+          </div>
+        )}
+
         {/* Text Input Row */}
         <div className="flex items-end gap-2">
           {/* Dedicated Media Upload Icon Button */}
@@ -202,7 +439,13 @@ export const ChatInput: React.FC<ChatInputProps> = ({
             rows={1}
             maxLength={UI_STRINGS.MAX_PROMPT_LENGTH}
             value={text}
-            onChange={(e) => setText(e.target.value)}
+            onChange={(e) => {
+              const nextValue = e.target.value;
+              setText(nextValue);
+              if (!nextValue.trim()) {
+                setIsVoiceInput(false);
+              }
+            }}
             onKeyDown={handleKeyDown}
             placeholder={
               isMobile
@@ -223,16 +466,25 @@ export const ChatInput: React.FC<ChatInputProps> = ({
             {/* Mic / Voice dictation button */}
             <button
               type="button"
-              onClick={() => setIsRecording(!isRecording)}
-              title={UI_STRINGS.VOICE_INPUT}
-              aria-label={UI_STRINGS.VOICE_INPUT}
-              className={`w-9 h-9 rounded-full flex items-center justify-center cursor-pointer transition-colors ${
-                isRecording
-                  ? 'bg-red-500/15 text-semantic-error'
-                  : 'text-muted dark:text-muted-soft hover:text-ink dark:hover:text-on-dark hover:bg-canvas-soft dark:hover:bg-white/10'
+              onClick={handleVoiceToggle}
+              disabled={disabled || isProcessingVoice}
+              title={isRecording ? UI_STRINGS.VOICE_INPUT_STOP : UI_STRINGS.VOICE_INPUT}
+              aria-label={isRecording ? UI_STRINGS.VOICE_INPUT_STOP : UI_STRINGS.VOICE_INPUT}
+              className={`w-9 h-9 rounded-full flex items-center justify-center transition-colors ${
+                disabled || isProcessingVoice
+                  ? 'text-muted-soft dark:text-white/20 cursor-not-allowed'
+                  : isRecording
+                    ? 'bg-red-500/15 text-semantic-error cursor-pointer hover:bg-red-500/20'
+                    : 'text-muted dark:text-muted-soft hover:text-ink dark:hover:text-on-dark hover:bg-canvas-soft dark:hover:bg-white/10 cursor-pointer'
               }`}
             >
-              <Mic size={17} strokeWidth={1.8} />
+              {isProcessingVoice ? (
+                <Loader2 size={17} strokeWidth={1.8} className="animate-spin" />
+              ) : isRecording ? (
+                <Square size={13} fill={UI_STRINGS.ICON_FILL_CURRENT} strokeWidth={2} />
+              ) : (
+                <Mic size={17} strokeWidth={1.8} />
+              )}
             </button>
 
             {/* Primary Send / Stop Button */}

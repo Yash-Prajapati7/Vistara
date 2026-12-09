@@ -7,31 +7,18 @@ import { DeleteConfirmModal } from './components/Modal/DeleteConfirmModal';
 import {
   INITIAL_USER_PROFILE,
 } from './data/mockData';
-import { ChatMessage, ConversationMeta, DiagnosticData, ImageAttachment, VideoAttachment } from './types/chat';
+import {
+  ChatMessage,
+  ConversationMeta,
+  DiagnosticData,
+  ImageAttachment,
+  InitialSessionState,
+  SessionHistoryResponse,
+  UserConversationsResponse,
+  VideoAttachment,
+} from './types/chat';
 import { UI_STRINGS } from './constants/uiStrings';
 import { chatService } from './services/chatService';
-
-interface RawTurn {
-  turnId: string;
-  prompt: string;
-  completion?: string;
-  imageBase64?: string;
-  imageMeta?: { name?: string };
-  videoBase64?: string;
-  videoMeta?: { name?: string };
-  thinkingContent?: string;
-  diagnosticData?: DiagnosticData;
-  timestamp?: string;
-}
-
-interface UserConversationSummary {
-  sessionId: string;
-  title: string;
-  cropType?: string;
-  updatedAt: string;
-  previewSnippet: string;
-  turnCount?: number;
-}
 
 /**
  * Formats a timestamp string using centralized 2-digit time constants.
@@ -92,7 +79,7 @@ const deriveChatTitle = (prompt: string, hasImage: boolean, hasVideo: boolean = 
 /**
  * Factory creating a fresh blank diagnostic conversation.
  */
-const createInitialBlankSession = (): { id: string; meta: ConversationMeta } => {
+const createInitialBlankSession = (): InitialSessionState => {
   const id = `${UI_STRINGS.PREFIX_CONVERSATION}${Date.now()}`;
   return {
     id,
@@ -190,7 +177,7 @@ export const App: React.FC = () => {
     let isMounted = true;
     chatService
       .fetchUserConversations(UI_STRINGS.DEFAULT_USER_ID)
-      .then((res: { conversations?: UserConversationSummary[] }) => {
+      .then((res: UserConversationsResponse) => {
         if (!isMounted || !res?.conversations || res.conversations.length === 0) {
           return;
         }
@@ -284,7 +271,7 @@ export const App: React.FC = () => {
     if (!messagesMap[id] || messagesMap[id].length === 0) {
       chatService
         .loadSessionHistory(id)
-        .then((sess: { turns?: RawTurn[] }) => {
+        .then((sess: SessionHistoryResponse) => {
           if (!sess?.turns) return;
           const messages: ChatMessage[] = [];
           for (const turn of sess.turns) {
@@ -380,7 +367,12 @@ export const App: React.FC = () => {
   };
 
   // Send message and trigger assistant response
-  const handleSendMessage = (text: string, image?: ImageAttachment, video?: VideoAttachment) => {
+  const handleSendMessage = (
+    text: string,
+    image?: ImageAttachment,
+    video?: VideoAttachment,
+    isVoiceInput: boolean = false
+  ) => {
     const safeText = text.slice(0, UI_STRINGS.MAX_PROMPT_LENGTH);
     const userMessageId = `${UI_STRINGS.PREFIX_MSG_USER}${Date.now()}`;
     const timeFormatted = formatTimestamp();
@@ -447,6 +439,7 @@ export const App: React.FC = () => {
       imageAttachment: image,
       videoAttachment: video,
       modelId: UI_STRINGS.MODEL_ID_MIMO,
+      isVoiceInput,
       signal: controller.signal,
       callbacks: {
         onThinkingDelta: (delta: string) => {
@@ -553,7 +546,7 @@ export const App: React.FC = () => {
           // Refresh user conversations from MongoDB to sync titles and previews
           chatService
             .fetchUserConversations(UI_STRINGS.DEFAULT_USER_ID)
-            .then((res: { conversations?: UserConversationSummary[] }) => {
+            .then((res: UserConversationsResponse) => {
               if (res?.conversations && res.conversations.length > 0) {
                 const mapped: ConversationMeta[] = res.conversations.map((c) => ({
                   id: c.sessionId,

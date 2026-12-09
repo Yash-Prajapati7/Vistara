@@ -19,7 +19,7 @@ export const ChatHistory: React.FC<ChatHistoryProps> = ({
   onRename,
 }) => {
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [editTitle, setEditTitle] = useState('');
+  const [editTitle, setEditTitle] = useState<string>(UI_STRINGS.EMPTY_STRING);
 
   const handleStartRename = (conv: ConversationMeta, e: React.MouseEvent) => {
     e.stopPropagation();

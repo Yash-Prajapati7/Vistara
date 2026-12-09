@@ -17,6 +17,17 @@ export const MODEL_CONFIG = {
   TITLE_MAX_TOKENS: 100,
   TITLE_REASONING_EFFORT: 'none',
 
+  // Speech-to-Text Model Settings
+  STT_MODEL_ID: 'microsoft/mai-transcribe-2.5',
+  STT_MAX_AUDIO_DURATION_SECONDS: 120,
+  STT_MAX_AUDIO_BYTES: 5242880, // 5 MB (2 mins of 16 kHz mono WAV is ~3.84 MB)
+
+  // Voice Query Enhancer Model Settings
+  QUERY_ENHANCER_MODEL_ID: 'alibaba/qwen3.7-flash',
+  QUERY_ENHANCER_TEMPERATURE: 0.2,
+  QUERY_ENHANCER_MAX_TOKENS: 7500,
+  QUERY_ENHANCEMENT_REASONING_EFFORT: 'medium',
+
   // Inference Hyperparameters
   TEMPERATURE: 0.2,
   TOP_P: 0.9,

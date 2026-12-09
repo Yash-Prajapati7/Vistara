@@ -1,6 +1,14 @@
 import axios, { AxiosProgressEvent } from 'axios';
-import { DiagnosticData, ImageAttachment, VideoAttachment } from '../types/chat';
+import {
+  DiagnosticData,
+  ImageAttachment,
+  ProgressEventWithResponse,
+  VideoAttachment,
+  VoiceTranscribeParams,
+  VoiceTranscribeResponse,
+} from '../types/chat';
 import { UI_STRINGS } from '../constants/uiStrings';
+import { extractBackendErrorMessage } from '../utils/apiError';
 
 export interface StreamCallbacks {
   onThinkingDelta?: (delta: string) => void;
@@ -19,6 +27,7 @@ export interface SendMessageParams {
   imageAttachment?: ImageAttachment;
   videoAttachment?: VideoAttachment;
   modelId?: string;
+  isVoiceInput?: boolean;
   signal?: AbortSignal;
   callbacks: StreamCallbacks;
 }
@@ -72,7 +81,7 @@ export class ChatService {
           const xhr = progressEvent.event?.target as XMLHttpRequest | undefined;
           const currentText = xhr
             ? xhr.responseText
-            : (progressEvent as unknown as { responseText?: string }).responseText || UI_STRINGS.EMPTY_STRING;
+            : (progressEvent as unknown as ProgressEventWithResponse).responseText || UI_STRINGS.EMPTY_STRING;
 
           if (!currentText || currentText.length <= lastProcessedIndex) {
             return;
@@ -135,18 +144,7 @@ export class ChatService {
       }
       streamFinished = true;
 
-      if (axios.isAxiosError(error)) {
-        const errorMsg =
-          error.response?.data?.message ||
-          error.response?.data?.error ||
-          error.message ||
-          UI_STRINGS.API_ERROR_NETWORK;
-        callbacks.onError(errorMsg);
-      } else if (error instanceof Error) {
-        callbacks.onError(error.message);
-      } else {
-        callbacks.onError(UI_STRINGS.API_ERROR_NETWORK);
-      }
+      callbacks.onError(extractBackendErrorMessage(error, UI_STRINGS.API_ERROR_NETWORK));
     }
   }
 
@@ -162,6 +160,7 @@ export class ChatService {
     imageAttachment,
     videoAttachment,
     modelId,
+    isVoiceInput,
     signal,
     callbacks,
   }: SendMessageParams): Promise<void> {
@@ -171,6 +170,7 @@ export class ChatService {
       prompt,
       responseLanguage,
       modelId,
+      isVoiceInput,
       image: imageAttachment
         ? {
             id: imageAttachment.id,
@@ -289,6 +289,25 @@ export class ChatService {
     };
 
     await this.streamSseRequest(UI_STRINGS.API_TRANSLATE_ENDPOINT, payload, callbacks, signal);
+  }
+
+  /**
+   * Sends recorded audio to backend for speech-to-text transcription.
+   */
+  public async transcribeVoice({
+    audioDataUrl,
+    mimeType,
+    signal,
+  }: VoiceTranscribeParams): Promise<VoiceTranscribeResponse> {
+    const response = await axios.post<VoiceTranscribeResponse>(
+      UI_STRINGS.API_VOICE_TRANSCRIBE_ENDPOINT,
+      {
+        audioData: audioDataUrl,
+        mimeType,
+      },
+      { signal }
+    );
+    return response.data;
   }
 }
 

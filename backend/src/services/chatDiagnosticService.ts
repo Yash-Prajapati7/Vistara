@@ -4,7 +4,7 @@ import { SERVER_STRINGS } from '../constants/serverStrings.js';
 import { DB_CONSTANTS } from '../constants/dbConstants.js';
 import { contextService } from './contextService.js';
 import { chatHistoryService } from './chatHistoryService.js';
-import { streamPathologyDiagnosis, streamPathologyTranslation } from './aiService.js';
+import { enhanceTranscribedQuery, streamPathologyDiagnosis, streamPathologyTranslation } from './aiService.js';
 import { parseModelResponse } from './responseParser.js';
 import { ImageAttachmentPayload, VideoAttachmentPayload } from '../types/pathology.js';
 import { logger } from '../utils/logger.js';
@@ -18,6 +18,7 @@ export interface StreamDiagnosisOptions {
   image?: ImageAttachmentPayload;
   video?: VideoAttachmentPayload;
   modelId?: string;
+  isVoiceInput?: boolean;
 }
 
 export interface StreamTranslationOptions {
@@ -116,6 +117,7 @@ export class ChatDiagnosticService {
     image,
     video,
     modelId,
+    isVoiceInput,
   }: StreamDiagnosisOptions): Promise<void> {
     const userId = clientUserId || DB_CONSTANTS.DEFAULT_USER_ID;
 
@@ -144,10 +146,26 @@ export class ChatDiagnosticService {
     const { abortController, cleanup } = this.createStreamAbortController(res);
 
     try {
+      // Enhance voice-transcribed queries internally before calling the downstream diagnostic model
+      const effectivePrompt =
+        isVoiceInput && prompt.trim()
+          ? await enhanceTranscribedQuery({
+              rawTranscript: prompt,
+              responseLanguage,
+              abortSignal: abortController.signal,
+            })
+          : prompt;
+
+      if (abortController.signal.aborted || res.writableEnded) {
+        await this.handleAbortedStream(res, sessionId, fullResponseText, fullThinkingText, true);
+        return;
+      }
+
       // Execute vision-language streaming pipeline with context understanding
       const streamResult = await streamPathologyDiagnosis({
         sessionId,
-        currentPrompt: prompt,
+        currentPrompt: effectivePrompt,
+        originalPrompt: prompt,
         responseLanguage,
         image,
         video,

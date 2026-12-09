@@ -1,4 +1,4 @@
-import { DiagnosticData, ImageAttachmentPayload } from './pathology.js';
+import { DiagnosticData, ImageAttachmentPayload, VideoAttachmentPayload } from './pathology.js';
 import { SupportedModelId } from '../constants/modelConfig.js';
 
 /**
@@ -10,7 +10,37 @@ export interface ChatRequestBody {
   prompt: string;
   responseLanguage?: string;
   image?: ImageAttachmentPayload;
+  video?: VideoAttachmentPayload;
   modelId?: SupportedModelId;
+  isVoiceInput?: boolean;
+}
+
+export interface TranslationRequestBody {
+  sessionId?: string;
+  userId?: string;
+  content: string;
+  targetLanguage: string;
+  targetLanguageCode?: string;
+}
+
+export interface GenerateTitleRequestBody {
+  sessionId?: string;
+  prompt?: string;
+  hasImage?: boolean;
+  hasVideo?: boolean;
+  userId?: string;
+}
+
+export interface VoiceTranscribeRequestBody {
+  audioData: string;
+  mimeType?: string;
+}
+
+export interface VoiceTranscribeResponsePayload {
+  status: string;
+  transcript: string;
+  language?: string;
+  durationInSeconds?: number;
 }
 
 export interface HealthResponsePayload {
