@@ -234,19 +234,16 @@ export const App: React.FC = () => {
       handleStopStreaming();
     }
 
-    const newId = `${UI_STRINGS.PREFIX_CONVERSATION}${Date.now()}`;
-    const newConv: ConversationMeta = {
-      id: newId,
-      title: UI_STRINGS.DEFAULT_CASE_TITLE,
-      updatedAt: UI_STRINGS.TIME_JUST_NOW,
-      previewSnippet: UI_STRINGS.FRESH_SESSION_SNIPPET,
-      timeBucket: UI_STRINGS.TIME_BUCKET_TODAY,
-      cropType: UI_STRINGS.CROP_UNSPECIFIED,
-    };
+    const existingBlank = conversations.find((c) => isBlankNewChat(c));
+    if (existingBlank) {
+      setActiveConversationId(existingBlank.id);
+      return;
+    }
 
-    setConversations((prev) => [newConv, ...prev]);
-    setMessagesMap((prev) => ({ ...prev, [newId]: [] }));
-    setActiveConversationId(newId);
+    const freshSession = createInitialBlankSession();
+    setConversations((prev) => [freshSession.meta, ...prev]);
+    setMessagesMap((prev) => ({ ...prev, [freshSession.id]: [] }));
+    setActiveConversationId(freshSession.id);
   };
 
   // Switch active conversation & remove uncommitted blank new chats
@@ -314,22 +311,29 @@ export const App: React.FC = () => {
     if (id === activeConversationId && isStreaming) {
       handleStopStreaming();
     }
-    const updated = conversations.filter((c) => c.id !== id);
-    setConversations(updated);
 
+    const updated = conversations.filter((c) => c.id !== id);
     const updatedMessages = { ...messagesMap };
     delete updatedMessages[id];
-    setMessagesMap(updatedMessages);
 
     // Permanently purge chat document from MongoDB database
     chatService.deleteChat(id, UI_STRINGS.DEFAULT_USER_ID).catch(() => {});
 
     if (activeConversationId === id) {
-      if (updated.length > 0) {
-        setActiveConversationId(updated[0].id);
+      const existingBlank = updated.find((c) => isBlankNewChat(c));
+      if (existingBlank) {
+        setConversations(updated);
+        setMessagesMap(updatedMessages);
+        setActiveConversationId(existingBlank.id);
       } else {
-        handleNewChat();
+        const freshSession = createInitialBlankSession();
+        setConversations([freshSession.meta, ...updated]);
+        setMessagesMap({ ...updatedMessages, [freshSession.id]: [] });
+        setActiveConversationId(freshSession.id);
       }
+    } else {
+      setConversations(updated);
+      setMessagesMap(updatedMessages);
     }
   };
 
