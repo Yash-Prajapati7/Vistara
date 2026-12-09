@@ -6,7 +6,7 @@
 export const SERVER_STRINGS = {
   // Application Information
   APP_NAME: 'Vistara Backend',
-  APP_VERSION: '1.0.0',
+  APP_VERSION: '1.7.0',
   SYSTEM_IDENTITY: 'VIsion-language System for Transformer-based Agricultural disease Recognition and Analysis',
 
   // API Routes

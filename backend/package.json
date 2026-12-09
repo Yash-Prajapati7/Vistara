@@ -1,6 +1,6 @@
 {
   "name": "vistara-backend",
-  "version": "1.0.0",
+  "version": "1.7.0",
   "description": "Vision-language plant pathology diagnostic backend for Vistara",
   "main": "dist/server.js",
   "type": "module",
